@@ -53,8 +53,8 @@ func (m *Monitor) DriftScore(keepStates []string, tol float64) (float64, error) 
 		m.mu.RUnlock()
 		return 0, err
 	}
-	fastWeights := m.Fast.rowMassSnapshot()
-	slowWeights := m.Slow.rowMassSnapshot()
+	fastWeights := m.Fast.RowMass()
+	slowWeights := m.Slow.RowMass()
 	m.mu.RUnlock()
 
 	if len(keepStates) > 0 {
