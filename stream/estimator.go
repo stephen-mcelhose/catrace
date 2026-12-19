@@ -88,8 +88,9 @@ func (e *Estimator) ResetSequence() {
 	e.lastNode = ""
 }
 
-// rowMassSnapshot returns the total decayed outgoing transition mass per state name.
-func (e *Estimator) rowMassSnapshot() map[string]float64 {
+// RowMass returns a snapshot of the total decayed outgoing transition mass
+// (effective sample size) for every observed state.
+func (e *Estimator) RowMass() map[string]float64 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -116,15 +117,15 @@ func (e *Estimator) Kernel() (*catrace.Kernel, error) {
 	}
 
 	flat := make([]float64, n*n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		var rowSum float64
-		for j := 0; j < n; j++ {
+		for j := range n {
 			rowSum += e.counts[i][j]
 		}
 		if rowSum == 0 {
 			flat[i*n+i] = 1.0 // Un-damped absorbing sink
 		} else {
-			for j := 0; j < n; j++ {
+			for j := range n {
 				flat[i*n+j] = e.counts[i][j] / rowSum
 			}
 		}
