@@ -4,7 +4,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/stephen-mcelhose/catrace"
 	"github.com/stephen-mcelhose/catrace/stream"
+	"gonum.org/v1/gonum/mat"
 )
 
 func TestEstimatorRowMass(t *testing.T) {
@@ -74,6 +76,60 @@ func TestEstimatorRowMass(t *testing.T) {
 				after := estimator.RowMass()
 				if math.Abs(after["A"]-tc.wantMass["A"]) > 1e-12 {
 					t.Fatalf("snapshot mutation leaked into Estimator: got %v, want %v", after["A"], tc.wantMass["A"])
+				}
+			}
+		})
+	}
+}
+
+func TestTraceByNameWithSojourn(t *testing.T) {
+	kernel, err := catrace.NewKernel(mat.NewDense(3, 3, []float64{
+		0.2, 0.3, 0.5,
+		0.8, 0.2, 0.0,
+		0.1, 0.3, 0.6,
+	}), []string{"Run", "Finish", "Pause"})
+	if err != nil {
+		t.Fatalf("NewKernel: %v", err)
+	}
+
+	type testCase struct {
+		name        string
+		keepStates  []string
+		wantSojourn []float64
+		wantErr     bool
+	}
+
+	testCases := []testCase{
+		{
+			name:       "MUST error when none of keepStates exist in kernel",
+			keepStates: []string{"Missing"},
+			wantErr:    true,
+		},
+		{
+			name:        "MUST return boundary kernel and aligned HiddenSojourn for named boundary states",
+			keepStates:  []string{"Run", "Finish"},
+			wantSojourn: []float64{1.25, 0.0},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := stream.TraceByNameWithSojourn(kernel, tc.keepStates, 1e-10)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(res.HiddenSojourn) != len(tc.wantSojourn) {
+				t.Fatalf("HiddenSojourn len = %d, want %d", len(res.HiddenSojourn), len(tc.wantSojourn))
+			}
+			for i, wantVal := range tc.wantSojourn {
+				if math.Abs(res.HiddenSojourn[i]-wantVal) > 1e-9 {
+					t.Fatalf("HiddenSojourn[%d] = %.9f, want %.9f", i, res.HiddenSojourn[i], wantVal)
 				}
 			}
 		})

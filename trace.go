@@ -7,6 +7,18 @@ import (
 	"gonum.org/v1/gonum/mat"
 )
 
+// TraceResult bundles the induced trace kernel P_A with the expected hidden-interior
+// sojourn time per boundary state:
+//
+//	HiddenSojourn = P_{AB} (I_B - P_{BB})^(-1) 1_B
+//
+// HiddenSojourn has length len(A) (matching Kernel.StateNames). Total expected steps
+// between boundary visits starting from state i in A is 1 + HiddenSojourn[i].
+type TraceResult struct {
+	Kernel        *Kernel
+	HiddenSojourn []float64
+}
+
 // Trace computes the induced trace kernel on a subset A of states.
 // If P is partitioned as
 //
@@ -19,6 +31,17 @@ import (
 //
 // provided the excursion operator is well-defined.
 func (k *Kernel) Trace(subset []int, tol float64) (*Kernel, error) {
+	res, err := k.TraceWithSojourn(subset, tol)
+	if err != nil {
+		return nil, err
+	}
+	return res.Kernel, nil
+}
+
+// TraceWithSojourn computes both the induced trace kernel P_A and the expected
+// hidden-interior sojourn vector s_A = P_{AB}(I_B - P_{BB})^(-1) 1_B in a single
+// linear solve over (I_B - P_{BB}).
+func (k *Kernel) TraceWithSojourn(subset []int, tol float64) (*TraceResult, error) {
 	if k == nil || k.P == nil {
 		return nil, fmt.Errorf("nil kernel")
 	}
@@ -31,12 +54,19 @@ func (k *Kernel) Trace(subset []int, tol float64) (*Kernel, error) {
 	a := submatrix(k.P, A, A)
 	names := namesForSubset(k, A)
 	if len(Ac) == 0 {
-		return NewKernel(a, names)
+		tr, err := NewKernel(a, names)
+		if err != nil {
+			return nil, err
+		}
+		return &TraceResult{
+			Kernel:        tr,
+			HiddenSojourn: make([]float64, len(A)),
+		}, nil
 	}
 	b := submatrix(k.P, A, Ac)
 	c := submatrix(k.P, Ac, Ac)
 	d := submatrix(k.P, Ac, A)
-	t, err := excursionSolve(a, b, c, d)
+	t, sojourn, err := excursionSolveWithSojourn(a, b, c, d)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +77,10 @@ func (k *Kernel) Trace(subset []int, tol float64) (*Kernel, error) {
 	if err := tr.NormalizeRows(tol); err != nil {
 		return nil, err
 	}
-	return tr, nil
+	return &TraceResult{
+		Kernel:        tr,
+		HiddenSojourn: sojourn,
+	}, nil
 }
 
 func validateSubset(n int, subset []int) ([]int, error) {
@@ -70,11 +103,13 @@ func namesForSubset(k *Kernel, A []int) []string {
 	return names
 }
 
-func excursionSolve(a, b, c, d *mat.Dense) (*mat.Dense, error) {
+func excursionSolveWithSojourn(a, b, c, d *mat.Dense) (*mat.Dense, []float64, error) {
 	m, _ := c.Dims()
+	numKeep, _ := a.Dims()
+
 	IminusC := mat.NewDense(m, m, nil)
-	for i := 0; i < m; i++ {
-		for j := 0; j < m; j++ {
+	for i := range m {
+		for j := range m {
 			v := -c.At(i, j)
 			if i == j {
 				v += 1
@@ -82,15 +117,34 @@ func excursionSolve(a, b, c, d *mat.Dense) (*mat.Dense, error) {
 			IminusC.Set(i, j, v)
 		}
 	}
-	var X mat.Dense
-	if err := X.Solve(IminusC, d); err != nil {
-		return nil, fmt.Errorf("trace solve failed: %w", err)
+
+	// Augment RHS as [d | 1_B] to compute (I - c)^(-1) d and (I - c)^(-1) 1_B
+	// in one matrix factorization.
+	rhs := mat.NewDense(m, numKeep+1, nil)
+	for i := range m {
+		for j := range numKeep {
+			rhs.Set(i, j, d.At(i, j))
+		}
+		rhs.Set(i, numKeep, 1.0)
 	}
+
+	var X mat.Dense
+	if err := X.Solve(IminusC, rhs); err != nil {
+		return nil, nil, fmt.Errorf("trace solve failed: %w", err)
+	}
+
 	var bX mat.Dense
 	bX.Mul(b, &X)
-	var t mat.Dense
-	t.Add(a, &bX)
-	return &t, nil
+
+	t := mat.NewDense(numKeep, numKeep, nil)
+	sojourn := make([]float64, numKeep)
+	for i := range numKeep {
+		for j := range numKeep {
+			t.Set(i, j, a.At(i, j)+bX.At(i, j))
+		}
+		sojourn[i] = bX.At(i, numKeep)
+	}
+	return t, sojourn, nil
 }
 
 // IsTraceOf checks whether k matches the trace of parent on subset within tol.

@@ -122,6 +122,17 @@ func (m *Monitor) DriftScore(keepStates []string, tol float64) (float64, error) 
 // TraceByName folds k onto the named boundary states via (*Kernel).Trace.
 // States in keepStates that are absent from k are ignored; at least one must match.
 func TraceByName(k *catrace.Kernel, keepStates []string, tol float64) (*catrace.Kernel, error) {
+	res, err := TraceByNameWithSojourn(k, keepStates, tol)
+	if err != nil {
+		return nil, err
+	}
+	return res.Kernel, nil
+}
+
+// TraceByNameWithSojourn folds k onto the named boundary states via
+// (*Kernel).TraceWithSojourn, returning both the boundary kernel P_A and
+// expected hidden sojourn times s_A aligned with Kernel.StateNames.
+func TraceByNameWithSojourn(k *catrace.Kernel, keepStates []string, tol float64) (*catrace.TraceResult, error) {
 	keepSet := make(map[string]bool, len(keepStates))
 	for _, s := range keepStates {
 		keepSet[s] = true
@@ -137,14 +148,14 @@ func TraceByName(k *catrace.Kernel, keepStates []string, tol float64) (*catrace.
 	if len(keepIdx) == 0 {
 		return nil, fmt.Errorf("none of keepStates %v found in kernel", keepStates)
 	}
-	traced, err := k.Trace(keepIdx, tol)
+	res, err := k.TraceWithSojourn(keepIdx, tol)
 	if err != nil {
 		return nil, err
 	}
-	if len(traced.StateNames) == 0 {
-		traced.StateNames = keepNames
+	if len(res.Kernel.StateNames) == 0 {
+		res.Kernel.StateNames = keepNames
 	}
-	return traced, nil
+	return res, nil
 }
 
 func indexMap(names []string) map[string]int {
